@@ -36,7 +36,7 @@ FastAPI 기반 백엔드 서비스(`fast-api-ai`)로, Spring Cloud 기반 MSA(Eu
 
 ## 비슷한 단지 찾기 (2026-12-24)
 
-- 경로: `GET /similar/status`(색인 상태) · `GET /similar/{propertyType}/{seq}?limit=`(`apt` · `offi` · `villa`, 게이트웨이 `/fast-api-ai/similar/...`). 로그인 불필요, 공개 API 카탈로그에는 넣지 않았다(사용자 확인 전). 옛 주소 `/similar/apt/{aptSeq}` 도 같은 라우트로 그대로 된다.
+- 경로: `GET /similar/status`(색인 상태) · `GET /similar/{propertyType}/{seq}?limit=`(`apt` · `offi` · `villa`, 게이트웨이 `/fast-api-ai/similar/...`). 로그인 불필요. **공개 API(`sj-lab-openapi`)가 `/v1/similar/{propertyType}/{seq}` 로 중계한다**(2026-12-24, 카탈로그 묶음 `ai`, 원천 이름 `fast-api-ai`). 그래서 이 경로나 응답 키(`ready` · `items` · `NOT_SUPPORTED` 등)를 바꾸면 카탈로그 설명도 함께 고친다. 상태 주소는 운영 정보라 공개하지 않고 관리자 수집 현황(`AiIndexStatusService`)이 읽는다 — 그 응답의 `types` · `complexes` · `built_at` · `ready` 를 바꿔도 관리자 쪽을 함께 고친다. 새 라우트를 더하면 `python C:\developer\workspace\sj-lab\scripts\check-feature-sync.py` 가 공개 API 판단을 요구한다. 옛 주소 `/similar/apt/{aptSeq}` 도 같은 라우트로 그대로 된다.
 - **오피스텔 · 연립다세대도 본다**(같은 날 사용자 요청: "비슷한단지 기능이 오피스텔, 빌라다가구에도 있으면 좋겠어"). 종류마다 색인을 **따로** 둔다(`KINDS` · `KIND_ORDER`) — 아파트와 오피스텔을 한 목록에 섞으면 평당가 · 평형이 서로 다른 시장이라 이웃이 모두 한쪽으로 쏠린다. 표 이름 · 키 칸 · 이름 칸은 `KINDS` 한 곳에서 SQL 을 만들어 쓴다(`_sql_*`).
   - 오피스텔 · 연립다세대 거래 표는 단지 키가 없어 **(시군구, 읍면동, 지번, 이름) 자연키로** 단지 표와 잇는다(`natural: True`). 그래서 묶는 칸도 그 넷이다. 단지 표는 시군구마다 읽어 키로 맞춘다.
   - 거리 질의는 **그 시군구에서 색인에 든 단지만** 잰다(`seq = any(%(seqs)s)`). 연립다세대는 단지 표가 26.7만 줄이라 다 재면 한 곳에 몇 초다.
