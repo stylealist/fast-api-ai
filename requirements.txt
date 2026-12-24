@@ -11,9 +11,9 @@ pydantic-settings
 PyYAML  # ★ 추가
 
 # --- DB ---
-# 부동산 실거래 조회는 2026-10-12 에 sj-lab-estate(Spring Boot)로 옮겨 여기서 DB를 붙지 않는다.
-# AI 쪽에서 DB가 필요해지면 그때 주석을 풀 것.
-# psycopg[binary]>=3.1.0
+# 부동산 실거래 조회는 2026-10-12 에 sj-lab-estate(Spring Boot)로 옮겼다(조회 API 는 여기 없다).
+# 비슷한 단지 찾기(2026-12-24)가 실거래 · 주변 시설을 읽게 되어 다시 켰다(읽기 전용 연결, db/connection.py).
+psycopg[binary]>=3.1.0
 # psycopg_pool>=3.2.0
 
 # --- AI & Deep Learning (PyTorch) ---
@@ -30,9 +30,9 @@ PyYAML  # ★ 추가
 #accelerate        # 대규모 모델 추론 최적화
 
 # --- Data Processing ---
-#numpy>=1.26.0     # Python 3.12 호환 버전
+numpy>=1.26.0      # Python 3.12 호환 버전 — 비슷한 단지 찾기(2026-12-24)
 #pandas>=2.1.0
-#scikit-learn      # 데이터 전처리 및 기본 ML 알고리즘
+scikit-learn>=1.4.0  # 표준화 · k-평균 — 비슷한 단지 찾기(2026-12-24)
 
 # --- Utilities ---
 #python-dotenv     # 환경변수(.env) 관리

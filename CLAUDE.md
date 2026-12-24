@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 프로젝트 개요
 
-FastAPI 기반 백엔드 서비스(`fast-api-ai`)로, Spring Cloud 기반 MSA(Eureka + Gateway) 생태계에 클라이언트로 등록되어 동작하는 마이크로서비스입니다. Kubernetes 환경에서 Gateway 뒤에 배치되며, 이름에서 알 수 있듯 향후 AI/RAG 기능을 담당할 예정입니다(현재는 라우팅·서비스 디스커버리 골격만 구현된 초기 단계).
+FastAPI 기반 백엔드 서비스(`fast-api-ai`)로, Spring Cloud 기반 MSA(Eureka + Gateway) 생태계에 클라이언트로 등록되어 동작하는 마이크로서비스입니다. Kubernetes 환경에서 Gateway 뒤에 배치되며, 이름에서 알 수 있듯 AI 기능을 담당합니다. 첫 기능은 **비슷한 단지 찾기**(2026-12-24, 임장 노트)이고, 유료 AI API 없이 우리 데이터로 직접 계산합니다.
 
 ## 개발 명령어
 
@@ -17,21 +17,36 @@ FastAPI 기반 백엔드 서비스(`fast-api-ai`)로, Spring Cloud 기반 MSA(Eu
 ## 아키텍처
 
 - [main.py](main.py): FastAPI 앱 엔트리포인트. `eureka`를 `lifespan`으로 주입하고, `root_path="/fast-api-ai"`로 설정(Gateway 하위 경로 매핑용). 라우터는 여기서 `app.include_router()`로 명시적으로 등록해야 실제로 노출됨
-- [core/config.py](core/config.py): `pydantic-settings` 기반 전역 설정 싱글턴(`settings`). `APP_NAME`, `PORT`, `EUREKA_SERVER`, `INSTANCE_IP`를 관리
+- [core/config.py](core/config.py): `pydantic-settings` 기반 전역 설정 싱글턴(`settings`). `APP_NAME`, `PORT`, `EUREKA_SERVER`, `INSTANCE_IP`, 실거래 DB 접속(`AI_DB_URL`·`AI_DB_USERNAME`·`AI_DB_PASSWORD`)과 비슷한 단지 색인 시각(`SIMILAR_REBUILD_HOUR`·`SIMILAR_REBUILD_MINUTE`·`SIMILAR_BUILD_ON_START`)을 관리
   - `INSTANCE_IP`는 `POD_IP` 환경변수를 우선 사용하고, 없으면(로컬 개발) 무조건 `127.0.0.1`로 고정됨 — 이 값이 Eureka에 등록되는 주소이므로 임의로 IP 자동탐지 로직을 되살리지 말 것(과거 `socket` 기반 자동탐지 방식에서 의도적으로 변경된 이력이 주석으로 남아 있음)
 - [core/eureka.py](core/eureka.py): `@asynccontextmanager`로 구현된 Eureka 등록/해제 로직. FastAPI `lifespan`에 주입되어 앱 시작 시 `eureka_client.init_async()`, 종료 시 `eureka_client.stop_async()` 호출
 - [routes/](routes/): 도메인별 하위 폴더 + `APIRouter` 조합으로 구성(예: [routes/test/connect_test.py](routes/test/connect_test.py)는 `prefix="/test"`). 새 라우터를 추가하면 반드시 `main.py`에 `include_router()`로 등록해야 함
-- `service/`, `db/`: 비즈니스 로직·DB 접근 계층을 위해 미리 만들어 둔 빈 디렉토리(아직 구현 없음). 관련 코드를 추가할 때는 이 위치를 우선 사용
+- [db/connection.py](db/connection.py): 실거래 DB **읽기 전용** 연결. url 은 JDBC 꼴(`jdbc:postgresql://…`, 운영 Secret `openapi-db-credentials` 그대로)도 받는다. 연결마다 `default_transaction_read_only=on` · `statement_timeout` 을 건다 — **이 서비스에서 DB 에 쓰지 말 것**(개발 DB = 운영 DB)
+- [service/](service/): 계산 계층. [service/similar_complex.py](service/similar_complex.py) 가 비슷한 단지 색인을 만든다(아래 "비슷한 단지 찾기")
 
 ## 참고
 
 - **부동산 실거래 조회는 이 저장소에 두지 않는다**(2026-10-12). 한동안 `routes/estate/` 로 서비스했지만,
   이 서비스는 AI 기능만 담기로 하고 `sj-lab-estate`(Spring Boot, 게이트웨이 `/estate/**`)로 옮겼다.
-  옛 코드는 `sj-lab/trash/2026-10-12/fast-api-ai/` 에 있고, `requirements.txt` 의 psycopg 도 주석 처리했다.
-- `requirements.txt`에는 향후 AI/RAG 기능(PyTorch, transformers, OpenAI SDK, tiktoken, numpy/pandas 등)을 위한 의존성이 주석 처리된 채로 미리 정리되어 있음. 실제로 해당 기능을 구현할 때 필요한 항목만 주석 해제할 것
+  옛 코드는 `sj-lab/trash/2026-10-12/fast-api-ai/` 에 있다. psycopg 는 비슷한 단지 찾기(2026-12-24)가 DB 를 읽게 되어 다시 켰다 — 조회 API 를 이 저장소에 되살리지는 말 것.
+- `requirements.txt`에는 향후 AI/RAG 기능(PyTorch, transformers, OpenAI SDK, tiktoken, numpy/pandas 등)을 위한 의존성이 주석 처리된 채로 미리 정리되어 있음. 실제로 해당 기능을 구현할 때 필요한 항목만 주석 해제할 것(2026-12-24 numpy · scikit-learn · psycopg 를 켰다). **유료 AI API(OpenAI 등)는 쓰지 않는다**(사용자 지정) — 모델은 이 서버에서 직접 돌린다
 - `Dockerfile`은 `python:3.12.7-slim` 기반이며 OpenCV 등 CNN 이미지 처리에 필요한 `libgl1-mesa-glx`, 빌드 도구용 `build-essential`, 헬스체크용 `curl`을 설치함 — 이미지 처리 관련 의존성을 추가로 쓸 경우 이 목록도 함께 검토할 것
 - 커밋 메시지는 `[fix]`, `[feat]`, `[test]`, `[refactor]` 형태의 접두사 컨벤션을 사용함
 - 코드 내 주석은 한글로 작성되어 있고 설정값의 의도(예: `INSTANCE_IP` 고정 이유)를 설명하는 용도로 쓰이는 경우가 많음 — 이런 맥락 주석은 삭제하지 말고 유지할 것
+
+## 비슷한 단지 찾기 (2026-12-24)
+
+- 경로: `GET /similar/status`(색인 상태) · `GET /similar/apt/{aptSeq}?limit=`(게이트웨이 `/fast-api-ai/similar/...`). 로그인 불필요, 공개 API 카탈로그에는 넣지 않았다(사용자 확인 전).
+- **기동하면 뒤쪽 스레드가 색인을 만든다**(전국 2분 안팎, 로컬 실측 127초). 그동안은 200 + `ready:false`(`BUILDING`) 다. 그 뒤 매일 06:40(한국 시각, 수집 배치가 끝난 뒤) 다시 만들고, 실패하면 전에 만든 색인을 계속 쓴다.
+- **시군구마다 나눠 읽는다.** 전국을 한 문장으로 묶으면 실거래 표 전체를 훑어 33초였다. 시군구로 나누면 `(sgg_cd, deal_year, deal_month)` 인덱스를 타 한 곳에 0.2 ~ 2초다. 사이에 50ms 씩 쉰다(운영 DB 와 같은 인스턴스).
+- **`+ 0` 을 지우지 말 것.** 전세 집계에서 `monthly_rent + 0 = 0` · `exclu_use_ar + 0 > 0` · `deposit + 0 > 0` 은 넓은 자연키 인덱스 대신 기간 인덱스를 타게 하려고 붙였다(5.9초 → 0.29초). 기간도 `deal_year >= 연도` 하나로 둔다(`deal_year * 100 + deal_month` 같은 식은 인덱스를 못 탄다).
+- 평형 식은 `sj-lab-estate` 와 같다(`round(전용 ÷ 3.3058 ÷ 0.75)`). 해제 거래(`cdeal_type='O'`)는 뺀다. 주변 시설 거리는 KNN(`geom <-> 점`)으로 고르고 지구 거리(m)로 다시 잰다 — 편의점 표의 `geom` 을 `ST_SetSRID` 로 감싸지 말 것(인덱스를 잃는다).
+- 특징 12개(평당가 · 전세가율 · 준공 연차 · 대표 평형 · 단지 규모 · 거래량 · 초등학교 · 중학교 · 공원 · 버스정류장 · 편의점 · 병원 거리)를 표준화하고 무게를 곱해 유클리드 거리(특징 거리)를 잰다.
+  - **단지 규모**(2026-12-24 사용자 요청: "단지수도 고려해 줄 수 있어?")는 세대수가 아니라 **단지 영역(필지) 넓이**다 — 실거래 원천에 세대수가 없다. `estate.apt_complex.boundary`(3857)의 넓이에 cos²(위도)를 곱해 되돌린다(geography 값과 0.2% 안쪽, 4.4만 개 0.1초). 로그로 펴고 300㎡ ~ 40만㎡ 로 자르며 없으면(0.5%) 가운데값, 무게 0.8. 필지를 같이 쓰는 단지(개포주공6 · 7)는 넓이가 같고 몇 곳(파크리오)은 작게 잡혀 있다. 진짜 세대수는 K-apt(공동주택관리정보시스템)를 받아야 한다. 이유 줄에는 1.5배 안쪽이면 "단지 규모 비슷", 두 배 넘게 다르면 "단지 더 큼/작음" 을 붙인다. 화면 설명 창(`sj-lab-estate-web` `SimilarComplexes.js` 의 `CRITERIA`)도 함께 고쳤다. 무게는 300곳으로 재서 정했다 — 규모 무게 0 · 0.8 · 1.2 에서 넓이가 두 배 안쪽인 결과가 54% · 70% · 79%, 평당가 차이 가운데값이 10.9% · 11.3% · 11.8% 였다. 넓이가 어림값이라 평당가를 덜 흔드는 0.8 로 두었다.
+- **결과는 한 목록이고 20km 안에서만 고른다**(같은 날 사용자 지적으로 바꿈). 처음 판은 `scope=near|sido|all` 로 가까운 곳 · 같은 시도 · 전국을 따로 골랐는데 "같은 시도는 경기도 · 서울 단위라 보던 지역과 너무 다르다" 는 말을 들었다. 지금은 `sqrt(특징 거리² + 벌점²)` 으로 순위를 매기고 벌점은 `0.09 × km + 0.25 × (다른 시군구) + 0.35 × (다른 시도)` 다(`GEO_*` 상수). 단지 300곳 표본에서 20km 를 넘은 결과 0줄 · 가장 먼 곳 17.5km · 같은 구 76% 였다. `scope` 는 이제 받지 않는다(옛 화면이 붙여 보내도 FastAPI 가 무시한다). k-평균(8개)으로 "단지 유형" 이름을 붙인다. **가격을 예측하지 않는다**(임장 노트가 하지 않는 일).
+- 재작년 1월부터 매매가 3건 이상이고 좌표가 있는 아파트만 색인에 든다(2026-12-24 기준 27,827 / 44,390곳). 빠진 단지는 `available:false` + `NOT_IN_INDEX` 로 답하고 화면은 그 사실을 적는다.
+- 메모리는 로컬 실측 약 220MB 다. 차트는 요청 384Mi · 한도 768Mi 다.
+- 로컬 실행: DB 값은 `sj-lab/.claude/settings.local.json` 의 `ESTATE_DB_URL`·`ESTATE_DB_USERNAME`·`ESTATE_DB_PASSWORD` 를 `AI_DB_*` 로 넣어 띄운다(값을 파일에 적지 말 것). 설정이 없으면 그 기능만 꺼진다(`NOT_CONFIGURED`).
 
 ## README 유지 규칙
 

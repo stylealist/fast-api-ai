@@ -1,6 +1,6 @@
 # fast-api-ai — MSA 생태계 연동 Python AI/RAG 마이크로서비스
 
-`fast-api-ai`는 Spring Cloud 기반 마이크로서비스 아키텍처(MSA) 생태계에 Python 환경을 연동하기 위해 구축된 FastAPI 마이크로서비스입니다. Netflix Eureka를 통한 동적 서비스 등록 및 Spring Cloud Gateway 라우팅 규격을 준수하며, 향후 시설물 점검 데이터에 대한 AI 요약, 분류 및 RAG(검색 증강 생성) 기능을 담당할 백엔드 서비스입니다.
+`fast-api-ai`는 Spring Cloud 기반 마이크로서비스 아키텍처(MSA) 생태계에 Python 환경을 연동하기 위해 구축된 FastAPI 마이크로서비스입니다. Netflix Eureka를 통한 동적 서비스 등록 및 Spring Cloud Gateway 라우팅 규격을 준수하며, sj-lab 의 AI 기능을 담당합니다. 첫 기능은 임장 노트의 **비슷한 단지 찾기**(2026-12-24)이며, 유료 AI API 없이 공공 실거래 데이터로 직접 계산합니다.
 
 ---
 
@@ -8,7 +8,8 @@
 
 - **Polyglot MSA 연동**: Java/Spring 중심의 MSA 인프라(Spring Cloud Gateway, Netflix Eureka)와 완벽히 호환되는 Python 백엔드 인터페이스 제공.
 - **동적 수명 주기 관리(Lifespan Management)**: FastAPI의 비동기 수명 주기(`lifespan`)를 활용하여 서비스 기동 시 Eureka 레지스트리에 인스턴스를 자동 등록하고, 종료 시 정상 해제(Unregister)하여 좀비 인스턴스 발생을 방지.
-- **AI/ML 파이프라인 기반 인프라**: 시설물 현장 음성 메모 STT 요약, 이상 상태 텍스트 분류, 임베딩 기반 유사 사례 검색 등 향후 AI 워크로드를 처리할 수 있는 모듈화된 아키텍처 제공.
+- **비슷한 단지 찾기(구현됨, 2026-12-24)**: 아파트 단지 2.8만 곳의 평당가 · 전세가율 · 준공 · 대표 평형 · 단지 규모(영역 넓이) · 거래량 · 주변 시설 거리를 모아 표준화하고, 가장 가까운 이웃(최근접 이웃)과 k-평균 유형으로 "닮은 단지" 를 골라 줍니다. 아래 4.4.
+- **AI/ML 파이프라인 기반 인프라(예정)**: 시설물 현장 음성 메모 STT 요약, 이상 상태 텍스트 분류, 임베딩 기반 유사 사례 검색 등 향후 AI 워크로드를 처리할 수 있는 모듈화된 아키텍처 제공.
 
 ---
 
@@ -17,6 +18,7 @@
 - **언어 및 런타임**: Python 3.12, Uvicorn (ASGI Server)
 - **웹 프레임워크**: FastAPI
 - **설정 및 유효성 검증**: Pydantic Settings
+- **데이터 · 계산**: psycopg 3(읽기 전용 연결), NumPy, scikit-learn(StandardScaler · KMeans)
 - **서비스 디스커버리**: `py-eureka-client`
 - **배포 환경**: Docker, Kubernetes (ClusterIP 80 -> 8000), Helm, Jenkins CI, ArgoCD (GitOps)
 
@@ -34,7 +36,12 @@
 [fast-api-ai] (:8000) ───────────────────────────┘
   ├── core/eureka.py  (비동기 등록/해제)
   ├── core/config.py  (환경변수 및 설정)
+  ├── db/connection.py (실거래 DB 읽기 전용 연결)
+  ├── service/        (비슷한 단지 색인)
   └── routes/         (도메인별 API 엔드포인트)
+       │ 읽기만
+       ▼
+[PostgreSQL + PostGIS] estate.apt_complex · apt_trade · apt_rent · map.school · park · bus_stop_info · convenience_store · hospital
 ```
 
 ### 경로 처리 규칙 (Path Transparency)
@@ -78,6 +85,26 @@ fast-api-ai/
 └── requirements.txt # 런타임 및 AI 의존성 명세
 ```
 
+### 4.4 비슷한 단지 찾기 (2026-12-24)
+
+| 경로 (게이트웨이) | 설명 |
+|---|---|
+| `GET /fast-api-ai/similar/status` | 색인 상태 — 준비 여부(`ready`, `reason`), 만든 시각, 단지 수, 유형 8개 |
+| `GET /fast-api-ai/similar/apt/{aptSeq}?limit=5` | 그 단지와 닮은 단지 한 목록. 20km 안에서만 고르고, 가까울수록 · 같은 구일수록 앞에 둡니다. 단지마다 평당가 · 준공 · 대표 평형 · 전세가율 · 초등학교 거리와 "왜 비슷한지" 문장(`reasons`)을 준다 |
+
+- **만드는 법**: 기동하면 뒤쪽 스레드가 시군구 220곳을 차례로 읽어 단지마다 특징 12개를 모읍니다(단지 영역 넓이로 낸 단지 규모, 재작년 1월부터의 매매 평당가 가운데값 · 대표 평형 · 거래 건수, 전세 평당 보증금으로 낸 전세가율, 준공 연차, 가장 가까운 초등학교 · 중학교 · 공원 · 버스정류장 · 편의점 · 병원까지의 직선거리). 값을 로그로 펴고 표준화(StandardScaler)한 뒤 항목마다 무게를 곱해(평당가가 가장 큼) 유클리드 거리를 잽니다. 순위는 그 거리에 떨어진 거리 · 다른 시군구 · 다른 시도 벌점을 더해 매기고, 20km 를 넘는 단지는 내지 않습니다. k-평균(KMeans, 8개)으로 묶은 무리는 평균에서 가장 멀리 벗어난 특징으로 이름을 붙입니다(예: "전세가율 낮음 · 가격 높음 · 오래된 단지").
+- **속도**: 전국 색인을 만드는 데 약 2분(로컬 실측 127초), 한 번 묻는 데 수십 ms 입니다. 전국을 한 문장으로 모으면 실거래 표를 통째로 훑어 33초가 걸려, 시군구마다 인덱스를 타는 짧은 문장으로 나눴습니다. 매일 06:40 다시 만듭니다.
+- **안전장치**: DB 연결은 읽기 전용 트랜잭션을 기본값으로 겁니다(쓰기 문장은 DB 가 거절). DB 설정이 없거나 색인을 만드는 중이면 오류 대신 `ready:false` 로 답해 화면이 그 칸만 숨깁니다. 다시 만들다 실패하면 전에 만든 색인을 계속 씁니다.
+- **확인 예**: 은마(대치동) → 개포주공6단지 · 개포주공7단지 · 신반포2 · 잠실 우성. 분당 시범삼성 → 양지마을(금호1) · 이매촌(동신9). 단지 300곳 표본에서 20km 를 넘은 결과는 0줄, 같은 구가 76% 였습니다.
+
+### 현재 한계
+
+- 가격을 예측하지 않습니다. 지난 거래로 닮은 단지를 고를 뿐입니다.
+- 아파트만 됩니다(오피스텔 · 연립다세대는 색인이 없습니다). 재작년 1월부터 매매가 3건 이상이고 좌표가 있는 단지만 들어가 전체 44,390곳 중 27,827곳(63%)입니다.
+- 지하철역 거리는 없습니다(역 위치 표가 아직 없습니다). 거리는 모두 직선거리입니다.
+- 색인은 서버 메모리에만 있어 다시 띄우면 2분 동안 `ready:false` 입니다.
+- 광주광역시 · 전라남도는 원천 실거래가 0건이라 색인에 없습니다.
+
 ---
 
 ## 5. 실행 및 개발 환경
@@ -88,6 +115,10 @@ fast-api-ai/
 pip install -r requirements.txt
 
 # 단독 실행 (기본 포트 8000)
+# 비슷한 단지 찾기를 켜려면 실거래 DB 읽기 계정을 환경변수로 준다(값은 저장소에 적지 않는다)
+#   AI_DB_URL=jdbc:postgresql://<호스트>:<포트>/sjlab  (postgresql:// 꼴도 됨)
+#   AI_DB_USERNAME=...  AI_DB_PASSWORD=...
+#   SIMILAR_BUILD_ON_START=0  이면 기동할 때 색인을 만들지 않는다
 python main.py
 
 # 핫 리로드 실행
@@ -99,6 +130,8 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 docker build -t fast-api-ai .
 docker run -p 8000:8000 -e EUREKA_SERVER=http://host.docker.internal:8761/eureka fast-api-ai
 ```
+
+운영(쿠버네티스)에서는 Helm 차트가 Secret `openapi-db-credentials`(`url` · `username` · `password`, 부동산 서비스와 같은 읽기 계정)를 `optional: true` 로 넣습니다. Secret 이 없어도 파드는 뜨고 비슷한 단지 찾기만 `NOT_CONFIGURED` 로 꺼집니다. 메모리는 요청 384Mi · 한도 768Mi 입니다.
 
 ### API 문서 확인
 - 로컬 단독: `http://localhost:8000/docs`
